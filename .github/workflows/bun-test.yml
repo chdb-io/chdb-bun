@@ -20,6 +20,10 @@ jobs:
           tar -xzf linux-x86_64-libchdb.tar.gz
           sudo mv libchdb.so /usr/lib/libchdb.so
           sudo ldconfig
+      - name: Fetch a library without the scalar function ABI
+        run: |
+          mkdir -p "$RUNNER_TEMP/old-libchdb"
+          wget -qO- https://github.com/chdb-io/chdb-core/releases/download/v26.11.0-rc.2/linux-x86_64-libchdb.tar.gz | tar -xz -C "$RUNNER_TEMP/old-libchdb" libchdb.so
       - uses: oven-sh/setup-bun@v1
         with:
           bun-version: latest
@@ -27,6 +31,10 @@ jobs:
       - run: bun run build
       - run: bun run example.ts
       - run: bun run test/worker.ts
+      - name: Scalar functions
+        env:
+          CHDB_BUN_OLD_LIBCHDB: ${{ runner.temp }}/old-libchdb
+        run: timeout 600 bun test
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
@@ -36,6 +44,11 @@ jobs:
         run: |
           deno run --unstable-ffi -A example.deno.ts
           deno run --unstable-ffi -A test/worker.deno.ts
+      - name: Deno, scalar functions
+        env:
+          LD_LIBRARY_PATH: ${{ github.workspace }}
+          CHDB_BUN_OLD_LIBCHDB: ${{ runner.temp }}/old-libchdb
+        run: timeout 600 deno test --unstable-ffi -A --no-check --v8-flags=--expose-gc test/udf.deno.ts
       - name: Deno, uncaught errors
         env:
           LD_LIBRARY_PATH: ${{ github.workspace }}

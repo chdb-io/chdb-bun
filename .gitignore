@@ -5,3 +5,4 @@ node_modules
 /lib/libchdb.so
 /lib/index.js
 /lib/index.d.ts
+/lib/udf.d.ts
