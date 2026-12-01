@@ -53,6 +53,12 @@ static chdb_connection *acquire_conn_locked(const char *path) {
     args[argc++] = dataPath;
   }
 
+  // Leave the deadly signals to the JavaScript runtime. chdb_connect() would
+  // replace the runtime's handlers of SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT
+  // and SIGTRAP with chDB's, and JavaScriptCore relies on its own, e.g. to
+  // stop a Worker that runs compiled code: terminating such a Worker then
+  // killed the process with SIGSEGV.
+  chdb_set_signal_handlers_enabled(0);
   chdb_connection *c = chdb_connect(argc, args);
   if (c == NULL || *c == NULL) {
     fprintf(stderr, "chdb-bun: failed to connect%s%s\n",
