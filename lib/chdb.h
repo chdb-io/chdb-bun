@@ -12,11 +12,11 @@ extern "C" {
 
 #define CHDB_EXPORT __attribute__((visibility("default")))
 
-#define CHDB_VERSION "26.11.0-rc.2"
+#define CHDB_VERSION "26.11.2-rc.3"
 
 /**
  * Returns the version of the linked chDB library.
- * @return Null-terminated version string, e.g. "26.7.2"
+ * @return Null-terminated version string, e.g. "26.11.1"
  */
 CHDB_EXPORT const char * chdb_version(void);
 
@@ -374,6 +374,30 @@ CHDB_EXPORT void chdb_streaming_cancel_query(struct chdb_conn * conn, chdb_strea
  * An invalid value for a known setting fails the connection. Server-level
  * options (--path=..., --user_scripts_path=..., logging options, ...) are consumed by
  * the connection that boots the engine and ignored afterwards.
+ *
+ * --restrict_local_filesystem_access[=1] denies this connection's SQL the
+ * local files and programs it reaches through: file(), url('file://...'),
+ * filesystem(), INTO OUTFILE, FROM INFILE, file descriptors, SQLite, ODBC,
+ * JDBC and local data lakes, schema and template files outside
+ * format_schema_path, executable functions and engines, dictionaries with a
+ * FILE, EXECUTABLE, EXECUTABLE_POOL, LIBRARY, ODBC, JDBC or YAMLREGEXPTREE
+ * source or an SSD_CACHE layout, custom disks, BACKUP and RESTORE on File or
+ * Disk, Backup databases, restoring tables on such engines, and SYSTEM
+ * SHUTDOWN and KILL. The engine's own files (metadata, temporary data,
+ * caches), the credential files cloud clients load, and BACKUP and RESTORE on
+ * object storage keep working. Queries run as the user
+ * chdb_restricted_local_filesystem, a copy of default with the grants of its
+ * roles and its row policies and quotas; a CLICKHOUSE dictionary source runs
+ * as that user too. The option is fixed for the connection's lifetime and
+ * covers every query function on it; no SET, SETTINGS or chdb_set() lifts it.
+ *
+ * It is not a sandbox. Tables and SQL SECURITY DEFINER views that another
+ * connection created keep the access they were created with, and client
+ * libraries of network sources read the local files their own options name
+ * (e.g. TLS certificates). chdb_get(conn, "restrict_local_filesystem_access")
+ * returns "1" when the option is in force; versions without the option
+ * return NULL. An invalid value, or an engine that cannot set up the
+ * restriction, fails the connection.
  *
  * @param argc Number of command-line arguments
  * @param argv Command-line arguments array (--path=<db_path> to specify database location)
@@ -784,6 +808,31 @@ CHDB_EXPORT uint64_t chdb_result_bytes_written(chdb_result * result);
  */
 CHDB_EXPORT const char * chdb_result_error(chdb_result * result);
 
+/**
+ * Gets the number of columns in the result set, the same for every output
+ * format. With several statements, counts the last result set; for a stream,
+ * each fetched result carries it.
+ * @param result The query result handle
+ * @return Column count; 0 for DDL, INSERT, a failed query or NULL
+ */
+CHDB_EXPORT int chdb_result_column_count(chdb_result * result);
+
+/**
+ * Gets the name of a result column
+ * @param result The query result handle
+ * @param col 0-based column index
+ * @return Column name owned by the result, or NULL if col is out of range
+ */
+CHDB_EXPORT const char * chdb_result_column_name(chdb_result * result, int col);
+
+/**
+ * Gets the ClickHouse type of a result column, e.g. "Nullable(String)"
+ * @param result The query result handle
+ * @param col 0-based column index
+ * @return Type name owned by the result, or NULL if col is out of range
+ */
+CHDB_EXPORT const char * chdb_result_column_type(chdb_result * result, int col);
+
 //===--------------------------------------------------------------------===//
 // Arrow Integration
 //===--------------------------------------------------------------------===//
@@ -973,6 +1022,142 @@ CHDB_EXPORT chdb_result * chdb_insert_arrow_stream(
     const chdb_arrow_insert_options * options);
 
 //===--------------------------------------------------------------------===//
+// Scalar User-Defined Functions
+//===--------------------------------------------------------------------===//
+
+/**
+ * Evaluates a scalar function registered with chdb_create_scalar_function()
+ * on one batch of rows. chDB calls it once per block of rows, not per row,
+ * and only for the rows it needs (see CHDB_SCALAR_FUNCTION_SPECIAL_NULL_HANDLING).
+ *
+ * Data travels through the Arrow C Data Interface (struct ArrowSchema and
+ * struct ArrowArray from arrow/c/abi.h, behind the chdb_arrow_* handles):
+ *
+ * - argument_schema / arguments: a struct array with one child per argument,
+ *   in declaration order, holding arguments->length rows. A function without
+ *   arguments still gets a struct array, with no children. Each argument has
+ *   the Arrow type its declared ClickHouse type maps to, as for
+ *   chdb_query_arrow() with the default options, except that DateTime is an
+ *   Arrow timestamp("s", tz), Enum and 128/256-bit integers are strings, and
+ *   BFloat16 is float32. The callback owns both structs during the call: it
+ *   may release them, or move their contents out to keep the data longer,
+ *   following the C Data Interface's move semantics. chDB releases whatever
+ *   is left in them when the callback returns; the structs themselves are not
+ *   valid after it returns.
+ *
+ * - result_schema / result: zeroed by chDB. On success the callback fills both
+ *   with an array of exactly arguments->length values, of any Arrow type chDB
+ *   can read: chDB converts it to the declared return type like CAST does,
+ *   except that a value which does not fit (an integer out of range, a
+ *   fraction for an integer type) is an error rather than a wrapped value.
+ *   Precision lost on the way to a float type is not an error. chDB takes
+ *   ownership of both structs and releases them. On failure chDB releases
+ *   whatever the callback left in them.
+ *
+ * - error / error_size: a buffer of error_size bytes, empty on entry. On
+ *   failure the callback may write a NUL-terminated message into it, which
+ *   becomes the query's error.
+ *
+ * The callback may run on any thread, concurrently with itself, including
+ * threads the host did not create. It must not call back into chDB.
+ *
+ * @return 0 on success; any other value fails the query
+ */
+typedef int (*chdb_scalar_function_callback)(
+    void * user_data,
+    chdb_arrow_schema argument_schema,
+    chdb_arrow_array arguments,
+    chdb_arrow_schema result_schema,
+    chdb_arrow_array result,
+    char * error,
+    size_t error_size);
+
+typedef enum chdb_scalar_function_flag
+{
+    // The function may return different results for the same arguments, like
+    // rand(): chDB evaluates it for every row instead of folding a call with
+    // constant arguments into one value. Without it the function is assumed
+    // to return the same result for the same arguments within a query. chDB
+    // never reuses a result across queries, since a function can be replaced.
+    CHDB_SCALAR_FUNCTION_VOLATILE = 1u << 0,
+    // Pass NULL arguments to the callback, as Arrow nulls, and return the
+    // declared type unchanged; an argument that can be NULL is then rejected
+    // for a declared type that cannot hold one, e.g. Array. Without it, a row
+    // with any NULL argument never reaches the callback and yields NULL, and
+    // the return type becomes Nullable when an argument can be NULL (unless
+    // the type cannot be inside Nullable, e.g. Array, in which case such a row
+    // yields the type's default).
+    CHDB_SCALAR_FUNCTION_SPECIAL_NULL_HANDLING = 1u << 1,
+    // Pass every String value, at any depth, as Arrow binary, and so the text
+    // of Enum and 128/256-bit integer arguments too. Without it they are Arrow
+    // UTF-8 strings, and a value that is not valid UTF-8 fails the query.
+    CHDB_SCALAR_FUNCTION_BINARY_STRINGS = 1u << 2
+} chdb_scalar_function_flag;
+
+// What chdb_create_scalar_function() registers. Versioned by size: set
+// struct_size to sizeof the struct you compiled against, so that a newer
+// engine knows which fields it has.
+typedef struct chdb_scalar_function_options
+{
+    size_t struct_size;                   // sizeof(chdb_scalar_function_options)
+    const char * const * argument_types;  // ClickHouse type names, e.g. "Int64", "Array(String)"
+    size_t argument_count;
+    const char * return_type;             // ClickHouse type name, e.g. "Nullable(Float64)"
+    uint32_t flags;                       // chdb_scalar_function_flag, OR-ed
+    chdb_scalar_function_callback callback;
+    void * user_data;                     // passed to callback and destroy
+    void (*destroy)(void * user_data);    // optional
+} chdb_scalar_function_options;
+
+/**
+ * Registers a scalar function implemented by the host, callable from SQL by
+ * name in every connection of this process, including connections opened
+ * later. It stays registered until chdb_drop_scalar_function(), across engine
+ * restarts too.
+ *
+ * Argument types are checked when a query is analyzed: an argument must be of
+ * the declared type or of one that converts to it without loss, e.g. Int32
+ * for an Int64 parameter; it reaches the callback converted. A declared
+ * Nullable or LowCardinality argument type means the same as its base type,
+ * and so does a LowCardinality return type.
+ *
+ * The name must not be taken by a built-in or aggregate function, a SQL or
+ * executable user-defined function, a Python UDF, or another function
+ * registered here. A later SQL `CREATE FUNCTION` with the name fails, and a
+ * later executable UDF with it makes calls to that name fail as ambiguous.
+ *
+ * Ownership: on success chDB owns options->user_data and calls
+ * options->destroy(user_data) exactly once, after the function is dropped and
+ * nothing uses it anymore: no running query, and no table whose definition
+ * calls it. destroy may then run on any thread, also inside another chDB
+ * call, so like the callback it must not call into chDB. chDB does not
+ * destroy registered functions at process exit. On failure the caller keeps
+ * ownership and destroy is not called. The options struct and the strings it
+ * points to are only read during the call.
+ *
+ * @param conn Active connection
+ * @param name Function name; case-sensitive
+ * @param options What to register
+ * @return chdb_result carrying only an error, if any; destroy it with
+ *         chdb_destroy_query_result()
+ */
+CHDB_EXPORT chdb_result * chdb_create_scalar_function(
+    chdb_connection conn, const char * name,
+    const chdb_scalar_function_options * options);
+
+/**
+ * Unregisters a function registered with chdb_create_scalar_function(). A
+ * query that already uses it finishes with it.
+ *
+ * @param conn Not needed: may be NULL or closed, e.g. after chdb_shutdown(),
+ *             since registrations outlive the engine
+ * @param name Function name
+ * @return chdb_result carrying only an error, if any (a name that is not
+ *         registered is one); destroy it with chdb_destroy_query_result()
+ */
+CHDB_EXPORT chdb_result * chdb_drop_scalar_function(chdb_connection conn, const char * name);
+
+//===--------------------------------------------------------------------===//
 // Backup, Restore and Statement Classification
 //===--------------------------------------------------------------------===//
 
@@ -1107,6 +1292,46 @@ CHDB_EXPORT chdb_state chdb_classify_query_n(
     const char * target_database,
     size_t target_database_len,
     chdb_query_analysis_v1 * out_analysis);
+
+//===--------------------------------------------------------------------===//
+// Connection Settings
+//===--------------------------------------------------------------------===//
+
+/**
+ * Does what `SET key = value` would on this connection only, without SQL.
+ *
+ * Prefer one connection per thread; calls sharing a connection run one at a
+ * time, and per-call parameters never leak between them.
+ *
+ * A setting key goes through SET's constraint checks; NULL resets it.
+ * A param_<name> key stores query parameter <name> for every later query to
+ * use as {name:Type}; NULL removes it. chdb_query_with_params() overrides it
+ * for one call. Credentials passed this way never appear in the SQL text:
+ *
+ *   chdb_set(conn, "param_s3_key", "AKIA...");
+ *   chdb_set(conn, "param_s3_secret", "wJal...");
+ *   chdb_query(conn, "SELECT * FROM s3('https://b.s3.amazonaws.com/f.parquet',"
+ *                    " {s3_key:String}, {s3_secret:String})", "Arrow");
+ *
+ * @param conn Connection to change
+ * @param key Setting name, or param_<name>
+ * @param value Value, or NULL to reset or remove
+ * @return CHDBError on a NULL argument, a closed connection, an unknown
+ *         setting, a rejected value, or an active streaming insert; the
+ *         connection is then unchanged
+ */
+CHDB_EXPORT chdb_state chdb_set(chdb_connection conn, const char * key, const char * value);
+
+/**
+ * Gets a setting's current value as getSetting() returns it, or the value of
+ * param_<name>.
+ * @param conn Connection to read
+ * @param key Setting name, or param_<name>
+ * @return Value valid until the next chdb_get() on this thread; NULL on a NULL
+ *         argument, a closed connection, an unknown setting or an unset
+ *         parameter
+ */
+CHDB_EXPORT const char * chdb_get(chdb_connection conn, const char * key);
 
 //===--------------------------------------------------------------------===//
 // Signal Handler Control
