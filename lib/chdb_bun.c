@@ -246,9 +246,29 @@ static pthread_once_t query_key_once = PTHREAD_ONCE_INIT;
 
 static const char no_answer[] = "chdb-bun: the scalar function returned no result";
 
+// Keeps what fits of message, ending with a whole UTF-8 character: the engine
+// puts it in the query's error.
 static void set_error(char *error, size_t error_size, const char *message) {
-  if (error != NULL && error_size > 0) {
-    snprintf(error, error_size, "%s", message);
+  if (error == NULL || error_size == 0) {
+    return;
+  }
+  snprintf(error, error_size, "%s", message);
+  const size_t end = strlen(error);
+  if (end == 0 || message[end] == '\0') {
+    return;
+  }
+  // The last character starts at its first byte that is not 10xxxxxx.
+  size_t start = end - 1;
+  while (start > 0 && ((unsigned char)error[start] & 0xc0) == 0x80) {
+    start--;
+  }
+  const unsigned char lead = (unsigned char)error[start];
+  const size_t length = lead >= 0xf0   ? 4
+                        : lead >= 0xe0 ? 3
+                        : lead >= 0xc0 ? 2
+                                       : 1;
+  if (start + length > end) {
+    error[start] = '\0';
   }
 }
 

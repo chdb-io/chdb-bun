@@ -273,11 +273,17 @@ Deno.test("errors fail the query, and a scalar function cannot use chDB", () => 
       },
     },
     { name: "d_use", parameterTypes: ["String"], returnType: "String", rowFunction: (what: string) => String(attempts[what]()) },
+    { name: "d_long_error", parameterTypes: [], returnType: "Int64", rowFunction: () => { throw "é".repeat(5000); } },
   ], () => {
     assertIncludes(
       queryError("SELECT d_fail(toInt64(number)) FROM numbers(2)"),
       "Scalar function 'd_fail' failed on a batch of 2 rows: zero is not allowed",
     );
+    // A message longer than chDB's error buffer is cut to it, between
+    // characters: stderr then holds no replacement character.
+    const cut = queryError("SELECT d_long_error()");
+    const longest = Math.max(...(cut.match(/(é)+/g) ?? [""]).map((run) => run.length));
+    assertEquals([longest > 1000, longest < 5000, cut.includes("\ufffd")], [true, true, false]);
     assertIncludes(queryError("SELECT d_use('query')"), "chdb-bun: a scalar function cannot run a query");
     assertIncludes(queryError("SELECT d_use('register')"), "chdb-bun: a scalar function cannot register a scalar function");
     assertIncludes(queryError("SELECT d_use('drop')"), "chdb-bun: a scalar function cannot drop a scalar function");

@@ -514,7 +514,7 @@ export class ScalarFunctions {
       resultKind: result.kind,
       nullable: result.nullable,
       argumentKinds,
-      binaryStrings: definition.binaryStrings === true,
+      binaryStrings: Boolean(definition.binaryStrings),
       rowFunction: typeof rowFunction === "function" ? rowFunction : undefined,
       batchFunction: typeof batchFunction === "function" ? batchFunction : undefined,
       layout: new Float64Array(4 * argumentKinds.length),

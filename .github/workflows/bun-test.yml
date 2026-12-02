@@ -48,7 +48,7 @@ jobs:
         env:
           LD_LIBRARY_PATH: ${{ github.workspace }}
           CHDB_BUN_OLD_LIBCHDB: ${{ runner.temp }}/old-libchdb
-        run: timeout 600 deno test --unstable-ffi -A --no-check --v8-flags=--expose-gc test/udf.deno.ts
+        run: timeout 600 deno test --unstable-ffi -A --no-check --v8-flags=--expose-gc test/udf.deno.ts test/udf-unit.deno.ts
       - name: Deno, uncaught errors
         env:
           LD_LIBRARY_PATH: ${{ github.workspace }}

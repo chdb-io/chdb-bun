@@ -189,11 +189,15 @@ describe("row functions", () => {
       ["String", new Uint8Array([0x61, 0x62]), '"ab"', "String"],
       ["LowCardinality(String)", "lc", '"lc"', "String"],
       ["Date", new Date("2024-02-29T00:00:00Z"), '"2024-02-29"', "Date"],
+      // The UTC day counts.
+      ["Date", new Date("2024-02-29T23:59:59.999Z"), '"2024-02-29"', "Date"],
       ["Date32", new Date("1900-01-02T00:00:00Z"), '"1900-01-02"', "Date32"],
       // Truncated to whole seconds
       ["DateTime('UTC')", new Date("2024-01-02T03:04:05.999Z"), '"2024-01-02 03:04:05"', "DateTime('UTC')"],
       ["DateTime64(3, 'UTC')", new Date("2024-01-02T03:04:05.678Z"), '"2024-01-02 03:04:05.678"', "DateTime64(3, 'UTC')"],
       ["DateTime64(6, 'Asia/Shanghai')", new Date("2024-01-02T03:04:05.678Z"), '"2024-01-02 11:04:05.678000"', "DateTime64(6, 'Asia/Shanghai')"],
+      ["DateTime64(1, 'UTC')", new Date("2024-01-02T03:04:05.678Z"), '"2024-01-02 03:04:05.6"', "DateTime64(1, 'UTC')"],
+      ["DateTime64(0, 'UTC')", new Date("2024-01-02T03:04:05.999Z"), '"2024-01-02 03:04:05"', "DateTime64(0, 'UTC')"],
     ];
     cases.forEach(([returnType, value, output, typeName], i) => {
       register({ name: `t_return_${i}`, parameterTypes: [], returnType, rowFunction: () => value });
@@ -343,6 +347,14 @@ describe("errors", () => {
     expect(queryError("SELECT t_type_error()")).toContain("failed on a batch of 1 rows: TypeError: ");
     register({ name: "t_throw_string", parameterTypes: [], returnType: "Int64", rowFunction: () => { throw "plain"; } });
     expect(queryError("SELECT t_throw_string()")).toContain("failed on a batch of 1 rows: plain");
+    // A message longer than chDB's error buffer is cut to it, between
+    // characters: stderr then holds no replacement character.
+    register({ name: "t_long_error", parameterTypes: [], returnType: "Int64", rowFunction: () => { throw "é".repeat(5000); } });
+    const cut = queryError("SELECT t_long_error()");
+    const longest = Math.max(...(cut.match(/(é)+/g) ?? [""]).map((run) => run.length));
+    expect(longest).toBeGreaterThan(1000);
+    expect(longest).toBeLessThan(5000);
+    expect(cut).not.toContain("\ufffd");
     expect(csv("SELECT 1")).toBe("1\n");
   });
 
