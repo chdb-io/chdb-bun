@@ -225,8 +225,8 @@ describe("row functions", () => {
 
   test("reject a result that does not fit the result type", () => {
     const failures: [string, unknown, string][] = [
-      ["UInt8", 300, "Value in column Float64 cannot be safely converted into type UInt8"],
-      ["Int32", 1.5, "Value in column Float64 cannot be safely converted into type Int32"],
+      ["UInt8", 300, "in column Float64 cannot be safely converted into type UInt8"],
+      ["Int32", 1.5, "in column Float64 cannot be safely converted into type Int32"],
       ["Int64", 1.5, "returned 1.5, but the result type Int64 takes an integer number or a bigint"],
       ["Int64", 2n ** 63n, "returned 9223372036854775808n, but the result type Int64 takes values that fit in it"],
       ["UInt64", -1, "returned -1, but the result type UInt64 takes values that fit in it"],
