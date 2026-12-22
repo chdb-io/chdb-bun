@@ -1,7 +1,12 @@
 #define _GNU_SOURCE // dladdr() and RTLD_NOLOAD on glibc
 #include "chdb.h"
 #include "chdb_bun.h"
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
 #include <dlfcn.h>
+#endif
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -21,6 +26,8 @@ static chdb_connection *conn = NULL;
 static char *conn_path = NULL; // NULL: the in-memory default
 // Set once a connection was opened, until Shutdown() stops the engine.
 static int engine_started = 0;
+
+static void pin_glue(void);
 
 static int same_path(const char *a, const char *b) {
   if (a == NULL || b == NULL) {
@@ -54,6 +61,12 @@ static chdb_connection *acquire_conn_locked(const char *path) {
     snprintf(dataPath, sizeof(dataPath), "--path=%s", path);
     args[argc++] = dataPath;
   }
+
+#ifdef _WIN32
+  // The engine's threads keep libchdb.dll loaded: once Deno unloaded the glue,
+  // nothing could close this connection any more.
+  pin_glue();
+#endif
 
   // Leave the deadly signals to the JavaScript runtime. chdb_connect() would
   // replace the runtime's handlers of SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT
@@ -358,6 +371,10 @@ static void abandon_locked(served_query *q, const char *reason) {
 // Runs when a thread ends with a query of its own: a Worker that was
 // terminated, or that exited, while it served calls.
 static void end_thread(void *q) {
+  if (q == NULL) {
+    // winpthreads calls it too for a thread that set the key back to NULL.
+    return;
+  }
   pthread_mutex_lock(&udf_mutex);
   abandon_locked(q, "chdb-bun: the JavaScript thread that ran the query ended");
   pthread_mutex_unlock(&udf_mutex);
@@ -522,6 +539,19 @@ static create_scalar_function_fn create_scalar_function = NULL;
 static drop_scalar_function_fn drop_scalar_function = NULL;
 static pthread_once_t scalar_function_abi_once = PTHREAD_ONCE_INIT;
 
+#ifdef _WIN32
+static void resolve_scalar_function_abi(void) {
+  // The name the glue imports it by
+  HMODULE libchdb = GetModuleHandleW(L"libchdb.dll");
+  if (libchdb == NULL) {
+    return;
+  }
+  create_scalar_function = (create_scalar_function_fn)(void *)GetProcAddress(
+      libchdb, "chdb_create_scalar_function");
+  drop_scalar_function = (drop_scalar_function_fn)(void *)GetProcAddress(
+      libchdb, "chdb_drop_scalar_function");
+}
+#else
 static void resolve_scalar_function_abi(void) {
   Dl_info info;
   if (dladdr((void *)chdb_connect, &info) == 0 || info.dli_fname == NULL) {
@@ -538,11 +568,20 @@ static void resolve_scalar_function_abi(void) {
   // The glue's own dependency on libchdb keeps it loaded.
   dlclose(libchdb);
 }
+#endif
 
 // Keeps the glue loaded for good once it gives chDB or a thread a pointer into
 // its own code: a registered function's callbacks, a query's helper thread and
 // the destructor of query_key. Deno unloads a library when the Worker that
 // opened it ends, and the glue's dependency on libchdb then goes too.
+#ifdef _WIN32
+static void pin_glue_once(void) {
+  HMODULE glue;
+  (void)GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                               GET_MODULE_HANDLE_EX_FLAG_PIN,
+                           (LPCWSTR)(void *)pin_glue_once, &glue);
+}
+#else
 static void pin_glue_once(void) {
   Dl_info info;
   if (dladdr((void *)pin_glue_once, &info) != 0 && info.dli_fname != NULL) {
@@ -550,6 +589,7 @@ static void pin_glue_once(void) {
     (void)dlopen(info.dli_fname, RTLD_LAZY | RTLD_NOLOAD | RTLD_NODELETE);
   }
 }
+#endif
 
 static pthread_once_t pin_glue_once_flag = PTHREAD_ONCE_INIT;
 

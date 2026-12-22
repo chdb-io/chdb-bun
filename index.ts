@@ -4,7 +4,7 @@ import { resolve } from "path";
 import { isMainThread } from "worker_threads";
 import { ScalarFunctions, type ScalarFunctionDefinition } from "./udf";
 
-const path = `chdb_bun.so`;
+const path = process.platform === "win32" ? "chdb_bun.dll" : "chdb_bun.so";
 
 const { symbols: chdb } = dlopen(path, {
   Query: {

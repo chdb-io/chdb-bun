@@ -29,7 +29,7 @@
     }
   ],
   "scripts": {
-    "build:lib": "cd lib && ./update_libchdb.sh && ./build.sh",
+    "build:lib": "bun run lib/build.ts",
     "build:ts": "bun build index.ts --target=bun --outfile=lib/index.js --sourcemap=inline && tsc --declaration --emitDeclarationOnly --types bun-types --declarationDir lib index.ts",
     "build": "bun run build:ts && bun run build:lib"
   },

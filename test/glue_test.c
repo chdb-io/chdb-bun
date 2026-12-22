@@ -652,6 +652,24 @@ static void fails_the_calls_of_a_thread_that_ends(void) {
   free_function(function);
 }
 
+// A JavaScript thread that ends after its query.
+static void *thread_that_finishes(void *arg) {
+  served_query *q = start_test_query(9);
+  serve(q);
+  end_test_query(q);
+  CHECK(FinishQuery() == NULL);
+  return arg;
+}
+
+static void lets_a_thread_end_after_its_query(void) {
+  pthread_t javascript;
+  pthread_create(&javascript, NULL, thread_that_finishes, NULL);
+  pthread_join(javascript, NULL);
+  CHECK(served_queries == NULL);
+  CHECK(pthread_mutex_trylock(&udf_mutex) == 0);
+  pthread_mutex_unlock(&udf_mutex);
+}
+
 static char *query_output, *session_output;
 static int32_t started;
 
@@ -793,6 +811,7 @@ int main(void) {
       {"fails a call whose query stops serving", fails_a_call_whose_query_stops},
       {"fails the calls of a JavaScript thread that ends",
        fails_the_calls_of_a_thread_that_ends},
+      {"lets a thread end after its query", lets_a_thread_end_after_its_query},
       {"refuses chDB calls while the thread serves a query",
        refuses_chdb_while_serving},
       {"reports dropped functions to their owner only",

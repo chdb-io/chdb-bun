@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import { isMainThread } from "node:worker_threads";
 import { ScalarFunctions, type ScalarFunctionDefinition } from "./udf.ts";
 
-const path = "chdb_bun.so";
+const path = Deno.build.os === "windows" ? "chdb_bun.dll" : "chdb_bun.so";
 
 const { symbols: chdb } = Deno.dlopen(path, {
   Query: {
