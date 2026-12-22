@@ -1,10 +1,10 @@
 // A process that test/udf.deno.ts starts, from the repository root, to see how
 // it ends: `deno run --unstable-ffi -A test/udf-child.deno.ts MODE`.
 const mode = Deno.args[0];
-if (mode === "worker-only") {
+if (mode === "worker-only" || mode === "worker-only-session") {
   // Only a Worker loads chdb-bun: it registers a function and queries with
-  // it. Deno unloads what the Worker opened when it ends, and the process must
-  // live on. Prints the Worker's answer.
+  // it, or just queries a session. Deno unloads what the Worker opened when it
+  // ends, and the process must live on. Prints the Worker's answer.
   const worker = new Worker(new URL("./udf-worker.deno.ts", import.meta.url).href, {
     type: "module",
   });
@@ -13,10 +13,17 @@ if (mode === "worker-only") {
       worker.onmessage = (event: MessageEvent) => resolve(event.data);
       worker.postMessage(message);
     });
-  await ask({ op: "register", name: "child_worker_only" });
-  const reply = await ask({ op: "sum", name: "child_worker_only" });
+  const session = mode === "worker-only-session" ? Deno.makeTempDirSync() : "";
+  if (!session) await ask({ op: "register", name: "child_worker_only" });
+  const reply = await ask({ op: session ? "session" : "sum", name: "child_worker_only", path: session });
   worker.terminate();
   await new Promise((resolve) => setTimeout(resolve, 1000));
+  if (session) {
+    // This query closes the Worker's connection, which Windows needs to remove its files.
+    const { query } = await import("../mod.ts");
+    query("SELECT 1", "CSV");
+    Deno.removeSync(session, { recursive: true });
+  }
   console.log(JSON.stringify(reply));
   Deno.exit(0);
 }
