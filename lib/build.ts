@@ -54,6 +54,9 @@ if (process.platform !== "win32") {
   if (spawnSync("gcc", ["--version"]).status !== 0) {
     throw new Error("chdb-bun: building the glue needs gcc from MinGW-w64 on the PATH");
   }
+  // For a DLL that was put there by hand, or is left from a build that failed.
+  // A finished build leaves none, so the next one downloads the pinned release
+  // again, as on Linux and macOS.
   if (existsSync(join(lib, "libchdb.dll"))) {
     console.log("Using the libchdb.dll in lib/");
   } else {
