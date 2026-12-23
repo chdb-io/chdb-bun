@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v3
       - name: Fetch library
         run: |
-          wget https://github.com/chdb-io/chdb-core/releases/download/v26.11.2-rc.3/linux-x86_64-libchdb.tar.gz
+          wget https://github.com/chdb-io/chdb-core/releases/download/v26.12.1-rc.1/linux-x86_64-libchdb.tar.gz
           tar -xzf linux-x86_64-libchdb.tar.gz
           sudo mv libchdb.so /usr/lib/libchdb.so
           sudo ldconfig
@@ -73,19 +73,6 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
-      # Temporary: libchdb.dll from chdb-io/chdb-core#396, until a chdb-core release has
-      # windows-x86_64-libchdb.tar.gz and the engine pin moves to it. The build downloads
-      # the pinned release only if lib/ has no libchdb.dll.
-      - name: Download libchdb.dll from chdb-core's CI
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          id=$(gh api "repos/chdb-io/chdb-core/actions/artifacts?name=chdb-windows-x86_64-libchdb&per_page=100" \
-            --jq '[.artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == "windows-libchdb")][0].id')
-          gh api "repos/chdb-io/chdb-core/actions/artifacts/$id/zip" > artifact.zip
-          7z x -y artifact.zip && rm artifact.zip   # leaves windows-x86_64-libchdb.tar.gz
-          tar -xzf windows-x86_64-libchdb.tar.gz -C lib libchdb.dll libchdb.dll.a chdb.h
-          rm windows-x86_64-libchdb.tar.gz
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
