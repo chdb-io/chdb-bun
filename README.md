@@ -27,6 +27,9 @@ with POSIX threads on the `PATH`, e.g. from [WinLibs](https://winlibs.com) or
 the repository root. A program finds them there if that is its working
 directory; otherwise add the directory to the `PATH`.
 
+The build unpacks libchdb with `tar`, which Windows includes since Windows 10
+1803 / Windows Server 2019. On an older one, put a `tar` on the `PATH` too.
+
 #### Usage
 
 #### Query(query, *format) (ephemeral)
