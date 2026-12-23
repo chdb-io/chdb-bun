@@ -30,6 +30,10 @@ directory; otherwise add the directory to the `PATH`.
 The build unpacks libchdb with `tar`, which Windows includes since Windows 10
 1803 / Windows Server 2019. On an older one, put a `tar` on the `PATH` too.
 
+`bun test` needs a `gcc` that builds for the UCRT, like the one of MSYS2's
+default environment, UCRT64: the tests read the errors that the glue prints
+through that C runtime.
+
 #### Usage
 
 #### Query(query, *format) (ephemeral)
