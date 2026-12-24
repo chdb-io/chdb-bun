@@ -10,7 +10,7 @@ Experimental [chDB](https://github.com/chdb-io/chdb) FFI bindings for the [bun r
 
 - experimental, unstable, subject to changes
 - requires [`libchdb`](https://github.com/chdb-io/chdb-core) on the system
-- requires `gcc` or `clang`
+- requires `gcc` or `clang` (on Windows, MinGW-w64's `gcc`)
 
 #### Build binding
 ```bash
@@ -18,6 +18,21 @@ bun run build
 bun run example.ts
 bun test # libchdb must be on the library path, e.g. LD_LIBRARY_PATH=.
 ```
+
+##### Windows
+x86_64 only, on Windows 10 1607 / Windows Server 2016 or later (Bun itself
+needs Windows 10 1809) and a CPU with AVX2. The build needs MinGW-w64's `gcc`
+with POSIX threads on the `PATH`, e.g. from [WinLibs](https://winlibs.com) or
+[MSYS2](https://www.msys2.org), and puts `chdb_bun.dll` and `libchdb.dll` in
+the repository root. A program finds them there if that is its working
+directory; otherwise add the directory to the `PATH`.
+
+The build unpacks libchdb with `tar`, which Windows includes since Windows 10
+1803 / Windows Server 2019. On an older one, put a `tar` on the `PATH` too.
+
+`bun test` needs a `gcc` that builds for the UCRT, like the one of MSYS2's
+default environment, UCRT64: the tests read the errors that the glue prints
+through that C runtime.
 
 #### Usage
 

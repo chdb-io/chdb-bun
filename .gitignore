@@ -1,8 +1,11 @@
 node_modules
 
 *.so
+*.dll
+*.dll.a
 /lib/chdb_bun.dylib
 /lib/libchdb.so
+/lib/download/
 /lib/index.js
 /lib/index.d.ts
 /lib/udf.d.ts

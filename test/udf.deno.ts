@@ -49,12 +49,34 @@ function withFunctions(definitions: ScalarFunctionDefinition[], fn: () => void |
 
 const csv = (sql: string) => query(sql, "CSV");
 
-const libc = Deno.dlopen(Deno.build.os === "darwin" ? "libSystem.B.dylib" : "libc.so.6", {
-  creat: { parameters: ["buffer", "u32"], result: "i32" },
-  dup: { parameters: ["i32"], result: "i32" },
-  dup2: { parameters: ["i32", "i32"], result: "i32" },
-  close: { parameters: ["i32"], result: "i32" },
-}).symbols;
+// The C runtime whose stderr the glue prints to
+function openLibc() {
+  const creat = { parameters: ["buffer", "u32"], result: "i32" } as const;
+  const dup = { parameters: ["i32"], result: "i32" } as const;
+  const dup2 = { parameters: ["i32", "i32"], result: "i32" } as const;
+  const close = { parameters: ["i32"], result: "i32" } as const;
+  if (Deno.build.os === "windows") {
+    const { symbols } = Deno.dlopen("ucrtbase.dll", {
+      _creat: creat,
+      _dup: dup,
+      _dup2: dup2,
+      _close: close,
+      _get_osfhandle: { parameters: ["i32"], result: "pointer" },
+    });
+    // _dup2() closes the handle it replaces, but Deno goes on writing to it.
+    const HANDLE_FLAG_PROTECT_FROM_CLOSE = 2;
+    Deno.dlopen("kernel32.dll", {
+      SetHandleInformation: { parameters: ["pointer", "u32", "u32"], result: "i32" },
+    }).symbols.SetHandleInformation(
+      symbols._get_osfhandle(2),
+      HANDLE_FLAG_PROTECT_FROM_CLOSE,
+      HANDLE_FLAG_PROTECT_FROM_CLOSE,
+    );
+    return { creat: symbols._creat, dup: symbols._dup, dup2: symbols._dup2, close: symbols._close };
+  }
+  return Deno.dlopen(Deno.build.os === "darwin" ? "libSystem.B.dylib" : "libc.so.6", { creat, dup, dup2, close }).symbols;
+}
+const libc = openLibc();
 const tempDir = Deno.makeTempDirSync({ prefix: "chdb-bun-udf-" });
 globalThis.addEventListener("unload", () => Deno.removeSync(tempDir, { recursive: true }));
 let stderrFiles = 0;
@@ -369,6 +391,20 @@ Deno.test("only a Worker uses chdb-bun and ends, unloading what it opened", () =
   }).outputSync();
   assertEquals(code, 0);
   assertEquals(new TextDecoder().decode(stdout), JSON.stringify({ ok: true, result: "89999700000\n" }) + "\n");
+});
+
+Deno.test({
+  name: "only a Worker uses a session and ends, and its connection can still be closed",
+  // Elsewhere the glue stays loaded only once a scalar function was registered,
+  // and this crashes the process.
+  ignore: Deno.build.os !== "windows",
+  fn() {
+    const { code, stdout } = new Deno.Command(Deno.execPath(), {
+      args: ["run", "--unstable-ffi", "-A", "test/udf-child.deno.ts", "worker-only-session"],
+    }).outputSync();
+    assertEquals(code, 0);
+    assertEquals(new TextDecoder().decode(stdout), JSON.stringify({ ok: true, result: "1\n" }) + "\n");
+  },
 });
 
 Deno.test("exiting from inside a scalar function stops the engine and exits", () => {

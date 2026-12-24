@@ -35,12 +35,34 @@ afterEach(() => {
 
 const csv = (sql: string) => query(sql, "CSV");
 
-const libc = dlopen(process.platform === "darwin" ? "libSystem.B.dylib" : "libc.so.6", {
-  creat: { args: [FFIType.ptr, FFIType.u32], returns: FFIType.i32 },
-  dup: { args: [FFIType.i32], returns: FFIType.i32 },
-  dup2: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 },
-  close: { args: [FFIType.i32], returns: FFIType.i32 },
-}).symbols;
+// The C runtime whose stderr the glue prints to
+function openLibc() {
+  const creat = { args: [FFIType.ptr, FFIType.u32], returns: FFIType.i32 };
+  const dup = { args: [FFIType.i32], returns: FFIType.i32 };
+  const dup2 = { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 };
+  const close = { args: [FFIType.i32], returns: FFIType.i32 };
+  if (process.platform === "win32") {
+    const { symbols } = dlopen("ucrtbase.dll", {
+      _creat: creat,
+      _dup: dup,
+      _dup2: dup2,
+      _close: close,
+      _get_osfhandle: { args: [FFIType.i32], returns: FFIType.ptr },
+    });
+    // _dup2() closes the handle it replaces, but Bun goes on writing to it.
+    const HANDLE_FLAG_PROTECT_FROM_CLOSE = 2;
+    dlopen("kernel32.dll", {
+      SetHandleInformation: { args: [FFIType.ptr, FFIType.u32, FFIType.u32], returns: FFIType.i32 },
+    }).symbols.SetHandleInformation(
+      symbols._get_osfhandle(2),
+      HANDLE_FLAG_PROTECT_FROM_CLOSE,
+      HANDLE_FLAG_PROTECT_FROM_CLOSE,
+    );
+    return { creat: symbols._creat, dup: symbols._dup, dup2: symbols._dup2, close: symbols._close };
+  }
+  return dlopen(process.platform === "darwin" ? "libSystem.B.dylib" : "libc.so.6", { creat, dup, dup2, close }).symbols;
+}
+const libc = openLibc();
 const stderrDir = mkdtempSync(join(tmpdir(), "chdb-bun-udf-"));
 afterAll(() => rmSync(stderrDir, { recursive: true }));
 let stderrFiles = 0;
@@ -225,8 +247,8 @@ describe("row functions", () => {
 
   test("reject a result that does not fit the result type", () => {
     const failures: [string, unknown, string][] = [
-      ["UInt8", 300, "Value in column Float64 cannot be safely converted into type UInt8"],
-      ["Int32", 1.5, "Value in column Float64 cannot be safely converted into type Int32"],
+      ["UInt8", 300, "in column Float64 cannot be safely converted into type UInt8"],
+      ["Int32", 1.5, "in column Float64 cannot be safely converted into type Int32"],
       ["Int64", 1.5, "returned 1.5, but the result type Int64 takes an integer number or a bigint"],
       ["Int64", 2n ** 63n, "returned 9223372036854775808n, but the result type Int64 takes values that fit in it"],
       ["UInt64", -1, "returned -1, but the result type UInt64 takes values that fit in it"],

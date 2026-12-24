@@ -7,16 +7,19 @@ import { tmpdir } from "os";
 import { join } from "path";
 
 const dir = mkdtempSync(join(tmpdir(), "chdb-bun-glue-"));
-const binary = join(dir, "glue_test");
+const windows = process.platform === "win32";
+const binary = join(dir, windows ? "glue_test.exe" : "glue_test");
 // Undefined behaviour traps, which needs no sanitizer runtime.
 const build = Bun.spawnSync([
-  "clang", "-std=c11", "-O1", "-Wall", "-Wextra",
+  windows ? "gcc" : "clang", "-std=c11", "-O1", "-Wall", "-Wextra",
   "-fsanitize=undefined", "-fsanitize-trap=undefined",
-  "-pthread", "-o", binary, "test/glue_test.c", "-ldl",
+  "-pthread", "-o", binary, "test/glue_test.c",
+  // CHDB_BUILDING_LIBRARY: the stubs of libchdb are not imported from a DLL.
+  ...(windows ? ["-static", "-DCHDB_BUILDING_LIBRARY"] : ["-ldl"]),
 ]);
 const run = build.exitCode === 0 ? Bun.spawnSync([binary], { stdout: "pipe", timeout: 60_000 }) : null;
 rmSync(dir, { recursive: true });
-const output = run === null ? "" : run.stdout.toString();
+const output = run === null ? "" : run.stdout.toString().replaceAll("\r\n", "\n");
 
 test("test/glue_test.c builds", () => {
   if (build.exitCode !== 0) throw new Error(build.stderr.toString());

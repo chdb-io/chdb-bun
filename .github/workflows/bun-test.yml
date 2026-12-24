@@ -11,12 +11,12 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v3
       - name: Fetch library
         run: |
-          wget https://github.com/chdb-io/chdb-core/releases/download/v26.11.2-rc.3/linux-x86_64-libchdb.tar.gz
+          wget https://github.com/chdb-io/chdb-core/releases/download/v26.12.1-rc.1/linux-x86_64-libchdb.tar.gz
           tar -xzf linux-x86_64-libchdb.tar.gz
           sudo mv libchdb.so /usr/lib/libchdb.so
           sudo ldconfig
@@ -52,6 +52,46 @@ jobs:
       - name: Deno, uncaught errors
         env:
           LD_LIBRARY_PATH: ${{ github.workspace }}
+        run: |
+          for kind in throw error rejection; do
+            set +e
+            timeout 300 deno run --unstable-ffi -A test/uncaught.deno.ts $kind > uncaught.log 2>&1
+            status=$?
+            set -e
+            cat uncaught.log
+            if [ $status -ne 1 ] || ! grep -q "uncaught on purpose" uncaught.log; then
+              echo "test/uncaught.deno.ts $kind: exit status $status, expected 1 with the error printed"
+              exit 1
+            fi
+          done
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - run: bun install
+      - run: bun run build
+      - run: bun run example.ts
+      - run: bun run test/worker.ts
+      - name: Scalar functions
+        run: timeout 600 bun test
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Deno
+        run: |
+          deno run --unstable-ffi -A example.deno.ts
+          deno run --unstable-ffi -A test/worker.deno.ts
+      - name: Deno, scalar functions
+        run: timeout 600 deno test --unstable-ffi -A --no-check --v8-flags=--expose-gc test/udf.deno.ts test/udf-unit.deno.ts
+      - name: Deno, uncaught errors
         run: |
           for kind in throw error rejection; do
             set +e
